@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"math"
 	"net"
@@ -53,6 +54,12 @@ var (
 
 func main() {
 	log.Printf("Starting zima-cron backend...")
+	// load config file and start tasks
+	tasks = loadConfig(conf.CommonInfo.ConfigurationPath)
+	for _, task := range tasks {
+		startSchedule(task)
+	}
+
 	runtimePath := conf.CommonInfo.RuntimePath
 	if envPath := os.Getenv("CASAOS_RUNTIME_PATH"); envPath != "" {
 		runtimePath = envPath
@@ -152,6 +159,7 @@ func tasksHandler(w http.ResponseWriter, r *http.Request) {
 		mu.Unlock()
 		startSchedule(t)
 		json.NewEncoder(w).Encode(sanitizeTask(t))
+		saveConfig(conf.CommonInfo.ConfigurationPath, tasks) // save tasks when a new one was created
 	default:
 		w.WriteHeader(405)
 	}
@@ -182,6 +190,7 @@ func taskActionHandler(w http.ResponseWriter, r *http.Request) {
 		delete(tasks, id)
 		mu.Unlock()
 		w.WriteHeader(204)
+		saveConfig(conf.CommonInfo.ConfigurationPath, tasks) // save tasks when one was deleted
 		return
 	}
 	if len(parts) < 2 {
@@ -204,6 +213,7 @@ func taskActionHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		toggleTask(t)
 		json.NewEncoder(w).Encode(sanitizeTask(t))
+		saveConfig(conf.CommonInfo.ConfigurationPath, tasks) // Save tasks when one was toggled
 	case "logs":
 		if r.Method == http.MethodGet {
 			mu.Lock()
@@ -431,4 +441,88 @@ func parseCronField(expr string, min, max int, isDow bool) cronField {
 		}
 	}
 	return cf
+}
+
+// Load tasks from the config file
+func loadConfig(path string) map[string]*Task {
+	dat, err := os.ReadFile(path)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			panic(err) // unexpected error when opening the file
+		}
+		Tasks := map[string]*Task{}
+
+		// File does not exist, create file, initialize new map and save to file before returning
+		saveConfig(path, Tasks)
+
+		return Tasks
+	}
+
+	JsonTasks := map[string]*conf.ConfiguredTask{}
+	err = json.Unmarshal(dat, &JsonTasks)
+	if err != nil {
+		panic(err) // file is unreadable, possibly due to manual edit.
+	}
+
+	return fromJsonSerializable(JsonTasks)
+}
+
+// Save the tasks to the config file
+func saveConfig(path string, Tasks map[string]*Task) {
+	fh, fherr := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0600)
+	if fherr != nil {
+		panic(fherr) // file could not be created. Error out
+	}
+
+	defer func(fh *os.File) {
+		err := fh.Close()
+		if err != nil {
+			// we could not close the file handle, that could cause issues later
+		}
+	}(fh)
+
+	fherr = json.NewEncoder(fh).Encode(toJsonSerializable(Tasks))
+	if fherr != nil {
+		panic(fherr) // could not write to file
+	}
+}
+
+func toJsonSerializable(Tasks map[string]*Task) map[string]*conf.ConfiguredTask {
+	NewTasks := map[string]*conf.ConfiguredTask{}
+	for key, val := range Tasks {
+		NewTasks[key] = &conf.ConfiguredTask{
+			ID:       val.ID,
+			Name:     val.Name,
+			Command:  val.Command,
+			Type:     val.Type,
+			Interval: val.Interval,
+			CronExpr: val.CronExpr,
+			Status:   val.Status,
+		}
+	}
+
+	return NewTasks
+}
+
+func fromJsonSerializable(Tasks map[string]*conf.ConfiguredTask) map[string]*Task {
+	NewTasks := map[string]*Task{}
+	for key, val := range Tasks {
+		NewTasks[key] = &Task{
+			ID:         val.ID,
+			Name:       val.Name,
+			Command:    val.Command,
+			Type:       val.Type,
+			Interval:   val.Interval,
+			CronExpr:   val.CronExpr,
+			Status:     val.Status,
+			NextRunAt:  0,
+			LastRunAt:  0,
+			LastResult: nil,
+			logs:       nil,
+			timer:      nil,
+			ticker:     nil,
+		}
+	}
+
+	return NewTasks
 }

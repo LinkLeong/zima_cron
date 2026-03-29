@@ -1,6 +1,6 @@
 module github.com/LinkLeong/zima_cron
 
-go 1.20
+go 1.21
 
 require github.com/IceWhaleTech/CasaOS-Common v0.4.16
 
