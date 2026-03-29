@@ -1,7 +1,7 @@
 [Unit]
-After=casaos-gateway.service
-After=casaos-message-bus.service
-After=casaos-user-service.service
+After=zimaos-gateway.service
+After=zimaos-message-bus.service
+After=zimaos-user.service
 Description=ZimaOS Cron Service
 
 [Service]
